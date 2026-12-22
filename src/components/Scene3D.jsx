@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import { Edges, Html, OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei'
 import * as THREE from 'three'
-import { buildSteps } from '../lib/scene.js'
+import { COLORS, buildSteps } from '../lib/scene.js'
 
 const S = 0.01 // cm -> meter
 const dummy = new THREE.Object3D()
@@ -82,6 +82,11 @@ function CameraRig({ view, L, H, W }) {
   )
 }
 
+const LEGEND = [
+  ['pipe', 'Pipa (bundle)'], ['loosePipe', 'Pipa curah'], ['dunnage', 'Alas sekat'], ['boxTop', 'Box di atas pipa'],
+  ['boxFloor', 'Box curah di lantai'], ['boxPallet', 'Pallet box'], ['wood', 'Kayu'],
+]
+
 const VIEWS = [['3d', '3D Perspektif'], ['top', 'Tampak Atas (2D Plan)'], ['side', 'Tampak Samping']]
 
 export default function Scene3D({ result }) {
@@ -127,8 +132,10 @@ export default function Scene3D({ result }) {
           <span className="w-28 whitespace-nowrap text-right tabular-nums">{progress}% ({shown}/{steps.length})</span>
         </label>
         <div className="mt-2 flex flex-wrap gap-3 text-xs text-slate-600">
-          {[['bg-blue-500', 'Pallet Box'], ['bg-gray-400', 'Pipa di pallet'], ['bg-amber-700', 'Kayu'], ['bg-green-500', 'Curah']].map(([c, t]) => (
-            <span key={t} className="flex items-center gap-1"><span className={`h-3 w-3 rounded-sm ${c}`} />{t}</span>
+          {LEGEND.map(([key, text]) => (
+            <span key={key} className="flex items-center gap-1">
+              <span className="h-3 w-3 rounded-sm" style={{ background: COLORS[key] }} />{text}
+            </span>
           ))}
         </div>
       </div>

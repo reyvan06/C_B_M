@@ -1,7 +1,7 @@
 # Kalkulator CBM & Simulasi Muat Kontainer
 
 Aplikasi web (React + Tailwind CSS + React Three Fiber) untuk menghitung kubikasi dan menyimulasikan
-pemuatan kontainer 20 ft, 40 ft, dan 40 ft HC berisi box dan pipa, mode pallet maupun curah.
+pemuatan kontainer 20GP, 20HC, 40GP, dan 40HC berisi box dan pipa, mode pallet maupun curah.
 
 ## Menjalankan
 
@@ -23,20 +23,13 @@ tests/packing.test.js   tes rumus, contoh kasus, dan tabrakan antar muatan
 
 ## Aturan packing
 
-- Pallet pipa selalu membujur; pallet box boleh diputar 90° jika orientasi normal tidak muat.
-- Diisi dari dinding depan ke pintu, maksimal 2 tingkat pallet. Pallet pipa tidak ditaruh di atas pallet box.
-- Pallet box dengan lapisan teratas tidak penuh tidak ditumpuki.
-- Muatan curah mengisi ruang tersisa dengan alas rata, termasuk di atas pallet yang stackable.
-- Dua urutan (pipa dulu / box dulu) dicoba, yang memuat paling banyak dipakai.
+- Batas tinggi muat = tinggi pintu (GP 228 cm, HC 258 cm), bisa diubah.
+- Lebar diset 240 cm sesuai kebutuhan lapangan; lebar dalam kontainer standar umumnya sekitar 235 cm.
+- Pipa curah disusun sarang lebah, satu deret sepanjang pipa (20 ft: 1 deret, 40 ft: 3 deret).
+- Bundle pipa selalu membujur; pallet box boleh diputar 90°. Maksimal 2 tingkat.
+- "Box di atas pipa": alas sekat di atas tiap deret, box curah di atasnya, sisanya di ruang belakang sesuai mode box.
 
 ## Batasan
 
-Algoritmanya heuristik, jadi belum tentu susunan paling optimal. Berat muatan (payload) dan titik berat
-tidak dihitung. Tinggi bukaan pintu aktual umumnya lebih rendah dari tinggi dalam (±228 cm pada kontainer
-standar); isi "Batas tinggi muat" sesuai kontainer yang dipakai.
-
-## Lebar kontainer
-
-Lebar diset 240 cm sesuai kebutuhan lapangan, sehingga pipa Ø 16 cm muat 15 batang per tingkat tanpa sisa.
-Lebar dalam kontainer standar umumnya sekitar 235 cm: ukur kontainer dan diameter pipa aktual sebelum stuffing.
-Ubah nilai `width` di `src/lib/constants.js` bila perlu.
+Algoritmanya heuristik. Kapasitas sarang lebah adalah maksimum teoretis (perlu ganjal samping). Berat muatan,
+titik berat, dan kekuatan pipa bawah menahan box tidak dihitung.

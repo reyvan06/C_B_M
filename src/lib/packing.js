@@ -9,6 +9,32 @@ const EPS = 1e-6
 const num = (v, min = 0) => (Number.isFinite(+v) && +v > min ? +v : min)
 const int = (v, min = 0) => Math.max(min, Math.floor(num(v, 0)))
 
+export const containerOf = (input) => CONTAINERS[input.container] ?? CONTAINERS['20gp']
+
+export const loadLimit = (input) => {
+  const c = containerOf(input)
+  return Math.min(num(input.heightLimit, 0) || c.door, c.height)
+}
+
+export const topLoadActive = (input) =>
+  !!input.topLoad && input.pipe.mode === 'loose' && int(input.pipe.qty) > 0 && int(input.box.qty) > 0
+
+/** Susunan sarang lebah pada penampang: isi baris demi baris dari bawah. */
+export function hexRows(width, limit, d, max = Infinity) {
+  const rows = []
+  const rise = (d * Math.sqrt(3)) / 2
+  let left = max
+  for (let r = 0; left > 0; r++) {
+    const y = r * rise, offset = r % 2 ? d / 2 : 0
+    if (y + d > limit + EPS) break
+    const n = Math.min(left, Math.floor((width - offset + EPS) / d))
+    if (n < 1) break
+    rows.push({ y, offset, n })
+    left -= n
+  }
+  return rows
+}
+
 export const pipeDiameter = (p) =>
   p.type === '160' ? 16 : p.type === '110' ? 10 : num(p.customDiameter, 1)
 
@@ -31,13 +57,17 @@ export function boxPalletSpec(box) {
 
 export function pipePalletSpec(pipe) {
   const d = pipeDiameter(pipe)
-  const across = int(pipe.across, 1), up = int(pipe.up, 1)
+  const bw = num(pipe.bundleWidth, 1), bh = num(pipe.bundleHeight, 1)
+  const wood = PIPE_WOOD.bottom + PIPE_WOOD.top
+  const auto = pipe.preset === 'auto'
+  const across = auto ? Math.max(0, Math.floor((bw - 2 * PIPE_WOOD.side + EPS) / d)) : int(pipe.across, 1)
+  const up = auto ? Math.max(0, Math.floor((bh - wood + EPS) / d)) : int(pipe.up, 1)
   return {
     d, across, up,
     capacity: across * up,
     length: num(pipe.length, 1),
-    width: Math.max(PIPE_WOOD.width, across * d + 2 * PIPE_WOOD.side),
-    fullHeight: PIPE_WOOD.bottom + PIPE_WOOD.top + up * d,
+    width: Math.max(bw, across * d + 2 * PIPE_WOOD.side),
+    fullHeight: wood + up * d,
   }
 }
 
@@ -48,7 +78,7 @@ export function buildPallets(input) {
   if (pipe.mode === 'pallet') {
     const s = pipePalletSpec(pipe)
     let left = int(pipe.qty)
-    const n = Math.min(Math.ceil(left / s.capacity), 2000)
+    const n = s.capacity ? Math.min(Math.ceil(left / s.capacity), 2000) : 0
     for (let i = 0; i < n; i++) {
       const count = Math.min(left, s.capacity)
       left -= count
@@ -133,7 +163,7 @@ function commit(state, p, x, y, z, level, length, width) {
 }
 
 /** Cari persegi bertumpuan rata yang memuat item curah paling banyak. */
-function bestRegion(state, orientations, h) {
+function bestRegion(state, orientations, h, onlyRaised) {
   const { cont, limit, solids } = state
   const cuts = (max, vals) =>
     [...new Set([0, max, ...vals.filter((v) => v > 0 && v < max)])].sort((a, b) => a - b)
@@ -150,7 +180,7 @@ function bestRegion(state, orientations, h) {
     for (let j = 0; j < zs.length - 1; j++) {
       const y = base[i][j]
       const ny = Math.floor((limit - y + EPS) / h)
-      if (ny < 1) continue
+      if (ny < 1 || (onlyRaised && y < EPS)) continue
       let jMax = zs.length - 2
       for (let i2 = i; i2 < xs.length - 1; i2++) {
         let k = j
@@ -173,17 +203,18 @@ function bestRegion(state, orientations, h) {
   return best
 }
 
-/** Isi muatan curah. Mengembalikan jumlah yang TIDAK muat. */
-function placeLoose(state, kind, qty, orientations, h, extra = {}) {
+/** Isi box curah. Mengembalikan jumlah yang TIDAK muat. */
+function placeLoose(state, qty, orientations, h, { onTop = false } = {}) {
   let left = qty
   for (let guard = 0; left > 0 && guard < 200; guard++) {
-    const r = bestRegion(state, orientations, h)
+    const r = bestRegion(state, orientations, h, onTop)
     if (!r) break
     const count = Math.min(left, r.cap)
-    const perSlice = r.ny * r.nz
-    const slices = Math.ceil(count / perSlice)
-    const block = { kind, x: r.x, y: r.y, z: r.z, nx: slices, ny: r.ny, nz: r.nz, il: r.il, iw: r.iw, ih: h, count, ...extra }
-    state.units.push(block)
+    const slices = Math.ceil(count / (r.ny * r.nz))
+    state.units.push({
+      kind: 'looseBox', onTop, x: r.x, y: r.y, z: r.z,
+      nx: slices, ny: r.ny, nz: r.nz, il: r.il, iw: r.iw, ih: h, count,
+    })
     // area yang terpakai tidak diisi lagi
     state.solids.push({ x: r.x, z: r.z, length: slices * r.il, width: r.nz * r.iw, top: Infinity, loose: true })
     left -= count
@@ -191,57 +222,130 @@ function placeLoose(state, kind, qty, orientations, h, extra = {}) {
   return left
 }
 
+/** Pipa curah sarang lebah, satu deret = sepanjang pipa, selebar kontainer. */
+function placePipes(state, qty, d, length, dunnage) {
+  const { cont, limit, solids } = state
+  let left = qty
+  let x = solids.reduce((m, s) => Math.max(m, s.x + s.length), 0)
+  while (left > 0 && x + length <= cont.length + EPS) {
+    const rows = hexRows(cont.width, limit, d, left)
+    if (!rows.length) break
+    const count = rows.reduce((s, r) => s + r.n, 0)
+    const height = rows[rows.length - 1].y + d
+    state.units.push({ kind: 'loosePipe', x, y: 0, z: 0, length, width: cont.width, height, d, rows, count })
+    let top = Infinity
+    if (dunnage && height + dunnage.thickness + dunnage.boxHeight <= limit + EPS) {
+      // jika hanya satu baris, sekat selebar baris pipa saja agar tidak menggantung
+      const width = rows.length === 1 ? Math.min(cont.width, rows[0].n * d) : cont.width
+      top = height + dunnage.thickness
+      dunnage.decks.push({ kind: 'dunnage', x, y: height, z: 0, length, width, height: dunnage.thickness })
+      if (width < cont.width) solids.push({ x, z: width, length, width: cont.width - width, top: Infinity })
+      solids.push({ x, z: 0, length, width, top })
+    } else {
+      solids.push({ x, z: 0, length, width: cont.width, top })
+    }
+    left -= count
+    x += length
+  }
+  return left
+}
+
+const boxOrientations = (box) => {
+  const l = num(box.length, 1), w = num(box.width, 1)
+  return [{ il: l, iw: w }, { il: w, iw: l }]
+}
+
 function runStrategy(input, order) {
-  const cont = CONTAINERS[input.container] ?? CONTAINERS['20ft']
-  const limit = Math.min(num(input.heightLimit, 0) || cont.height, cont.height)
+  const cont = containerOf(input)
+  const limit = loadLimit(input)
   const state = { cont, limit, solids: [], pallets: [], units: [] }
-  const pallets = buildPallets(input)
   const unplaced = { pipePallets: 0, boxPallets: 0, pipes: 0, boxes: 0 }
+  const top = topLoadActive(input)
+  let boxInput = input
 
   for (const type of order) {
     const cfg = input[type]
+    if (type === 'box' && top) {
+      // box di atas sekat dulu (selalu curah), sisanya mengikuti mode box
+      const left = placeLoose(state, int(cfg.qty), boxOrientations(cfg), num(cfg.height, 1), { onTop: true })
+      boxInput = { ...input, box: { ...cfg, qty: left } }
+    }
+    const active = type === 'box' ? boxInput[type] : cfg
     if (cfg.mode === 'pallet') {
+      const pallets = buildPallets(type === 'box' ? boxInput : input)[type]
       const failed = new Set()
-      for (const p of pallets[type]) {
+      for (const p of pallets) {
         const key = `${p.height}|${p.flatTop}`
         if (!failed.has(key) && placePallet(state, p)) continue
         failed.add(key)
         unplaced[type === 'pipe' ? 'pipePallets' : 'boxPallets']++
         unplaced[type === 'pipe' ? 'pipes' : 'boxes'] += p.count
       }
-      // pallet di atas 2000 buah tidak disimulasikan, tetap dihitung tidak muat
-      const simulated = pallets[type].reduce((s, p) => s + p.count, 0)
-      const rest = int(cfg.qty) - simulated
+      // yang tidak bisa dibentuk menjadi pallet tetap dihitung tidak muat
+      const simulated = pallets.reduce((s, p) => s + p.count, 0)
+      const rest = int(active.qty) - simulated
       if (rest > 0) unplaced[type === 'pipe' ? 'pipes' : 'boxes'] += rest
     } else if (type === 'pipe') {
-      const d = pipeDiameter(cfg), length = num(cfg.length, 1)
-      unplaced.pipes = placeLoose(state, 'loosePipe', int(cfg.qty), [{ il: length, iw: d }], d, { d })
+      const dunnage = top
+        ? { thickness: num(input.dunnage), boxHeight: num(input.box.height, 1), decks: [] }
+        : null
+      unplaced.pipes = placePipes(state, int(cfg.qty), pipeDiameter(cfg), num(cfg.length, 1), dunnage)
+      if (dunnage) state.units.push(...dunnage.decks)
     } else {
-      const l = num(cfg.length, 1), w = num(cfg.width, 1), h = num(cfg.height, 1)
-      unplaced.boxes = placeLoose(state, 'looseBox', int(cfg.qty), [{ il: l, iw: w }, { il: w, iw: l }], h)
+      unplaced.boxes = placeLoose(state, int(active.qty), boxOrientations(active), num(active.height, 1))
     }
   }
   return { ...state, unplaced }
 }
 
+/** Kapasitas kontainer jika hanya diisi satu jenis muatan. */
+export function maxCapacity(input) {
+  const cont = containerOf(input), limit = loadLimit(input)
+  const empty = () => ({ cont, limit, solids: [], pallets: [], units: [] })
+  const fillPallets = (p) => {
+    const state = empty()
+    let n = 0
+    while (p && n < 500 && placePallet(state, p)) n++
+    return n
+  }
+  const full = (type) => {
+    const probe = { ...input, [type]: { ...input[type], mode: 'pallet', qty: 1e5 } }
+    return buildPallets(probe)[type][0]
+  }
+  const d = pipeDiameter(input.pipe)
+  const lines = Math.floor((cont.length + EPS) / num(input.pipe.length, 1))
+  const perLine = hexRows(cont.width, limit, d).reduce((s, r) => s + r.n, 0)
+  const h = num(input.box.height, 1)
+  return {
+    looseBoxes: 1e9 - placeLoose(empty(), 1e9, boxOrientations(input.box), h),
+    boxPallets: fillPallets(full('box')),
+    pipeBundles: fillPallets(full('pipe')),
+    lines, perLine, loosePipes: lines * perLine,
+  }
+}
+
 export function packContainer(input) {
-  const cont = CONTAINERS[input.container] ?? CONTAINERS['20ft']
+  const cont = containerOf(input)
   // Coba dua urutan, pilih yang paling banyak memuat (seri: pipa dulu)
   const a = runStrategy(input, ['pipe', 'box'])
-  const b = runStrategy(input, ['box', 'pipe'])
+  const b = topLoadActive(input) ? a : runStrategy(input, ['box', 'pipe'])
   const boxVol = (num(input.box.length, 1) * num(input.box.width, 1) * num(input.box.height, 1))
   const pipeVol = pipeDiameter(input.pipe) ** 2 * num(input.pipe.length, 1)
   const leftVol = (r) => r.unplaced.boxes * boxVol + r.unplaced.pipes * pipeVol
   const best = leftVol(b) < leftVol(a) - EPS ? b : a
   const { units, unplaced, limit } = best
 
-  const used = units.reduce((s, u) =>
-    s + (u.kind.endsWith('Pallet') ? u.length * u.width * u.height : u.count * u.il * u.iw * u.ih), 0) / 1e6
+  const volume = (u) =>
+    u.kind === 'looseBox' ? u.count * u.il * u.iw * u.ih
+    : u.kind === 'loosePipe' ? u.count * u.d ** 2 * u.length
+    : u.length * u.width * u.height
+  const used = units.reduce((s, u) => s + volume(u), 0) / 1e6
   const capacity = (cont.length * cont.width * cont.height) / 1e6
   const cargo = (int(input.box.qty) * boxVol + int(input.pipe.qty) * pipeVol) / 1e6
   const usedLength = units.reduce((m, u) => Math.max(m, u.x + (u.length ?? u.nx * u.il)), 0)
-  const count = (k) => units.filter((u) => u.kind === k).length
-  const sum = (k) => units.filter((u) => u.kind === k).reduce((s, u) => s + u.count, 0)
+  const of = (k) => units.filter((u) => u.kind === k)
+  const sum = (list) => list.reduce((s, u) => s + u.count, 0)
+  const pile = of('loosePipe').reduce((m, u) => Math.max(m, u.height), 0)
 
   return {
     container: cont, limit, units, unplaced,
@@ -251,15 +355,21 @@ export function packContainer(input) {
       utilization: (used / capacity) * 100,
       freeCbm: Math.max(0, capacity - used),
       freeLength: Math.max(0, cont.length - usedLength),
-      pipePallets: count('pipePallet'), boxPallets: count('boxPallet'),
-      loosePipes: sum('loosePipe'), looseBoxes: sum('looseBox'),
+      pipePallets: of('pipePallet').length, boxPallets: of('boxPallet').length,
+      loosePipes: sum(of('loosePipe')), looseBoxes: sum(of('looseBox')),
+      boxesOnTop: sum(of('looseBox').filter((u) => u.onTop)),
+      boxesOnFloor: sum(of('boxPallet')) + sum(of('looseBox').filter((u) => !u.onTop)),
+      pipeHeight: pile,
     },
   }
 }
 
 export function warnings(input, result) {
   const list = []
-  const { limit, container } = result
+  const { limit, container, unplaced } = result
+  if (unplaced.boxes || unplaced.pipes) {
+    list.push(`Muatan melebihi batas tinggi ${limit} cm atau panjang dalam ${container.length} cm: ${unplaced.pipes} batang pipa dan ${unplaced.boxes} box tidak muat.`)
+  }
   if (input.box.qty > 0 && input.box.mode === 'pallet') {
     const s = boxPalletSpec(input.box)
     if (s.fullHeight > limit) list.push(`Tinggi pallet box ${s.fullHeight} cm melebihi batas tinggi ${limit} cm.`)
@@ -267,11 +377,15 @@ export function warnings(input, result) {
     if (s.rawCapacity > MAX_BOX_PER_PALLET) list.push(`Formasi ${s.rawCapacity} box dibatasi ${MAX_BOX_PER_PALLET} box per pallet.`)
   }
   if (input.pipe.qty > 0) {
-    if (+input.pipe.length > container.length) list.push('Panjang pipa melebihi panjang kontainer.')
+    if (+input.pipe.length > container.length) list.push('Panjang pipa melebihi panjang dalam kontainer.')
     if (input.pipe.mode === 'pallet') {
       const s = pipePalletSpec(input.pipe)
-      if (s.fullHeight > limit) list.push(`Tinggi pallet pipa ${s.fullHeight} cm melebihi batas tinggi ${limit} cm.`)
-      if (s.width > container.width) list.push(`Lebar pallet pipa ${s.width} cm melebihi lebar kontainer.`)
+      if (!s.capacity) list.push('Ukuran bundle terlalu kecil untuk satu batang pipa.')
+      if (s.fullHeight > limit) list.push(`Tinggi bundle pipa ${s.fullHeight} cm melebihi batas tinggi ${limit} cm.`)
+      if (s.width > container.width) list.push(`Lebar bundle pipa ${s.width} cm melebihi lebar kontainer.`)
+    } else {
+      const max = maxCapacity(input).loosePipes
+      if (+input.pipe.qty > max) list.push(`Qty pipa ${input.pipe.qty} batang melebihi kapasitas curah ${max} batang.`)
     }
   }
   return list

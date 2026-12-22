@@ -1,15 +1,15 @@
 import { describe, it, expect } from 'vitest'
-import { packContainer, boxPalletSpec, pipePalletSpec } from '../src/lib/packing.js'
+import { packContainer, boxPalletSpec, pipePalletSpec, maxCapacity, warnings } from '../src/lib/packing.js'
 import { DEFAULT_INPUT, CONTAINERS } from '../src/lib/constants.js'
 
-const make = (container = '20ft', box = {}, pipe = {}) => ({
+const make = (container = '20gp', box = {}, pipe = {}) => ({
   ...DEFAULT_INPUT, container,
   box: { ...DEFAULT_INPUT.box, ...box },
   pipe: { ...DEFAULT_INPUT.pipe, ...pipe },
 })
 
 const boxesOf = (u) => {
-  if (u.kind.endsWith('Pallet')) return [{ x: u.x, y: u.y, z: u.z, l: u.length, h: u.height, w: u.width }]
+  if (u.kind !== 'looseBox') return [{ x: u.x, y: u.y, z: u.z, l: u.length, h: u.height, w: u.width }]
   return [{ x: u.x, y: u.y, z: u.z, l: u.nx * u.il, h: u.ny * u.ih, w: u.nz * u.iw }]
 }
 const hit = (a, b) =>
@@ -19,8 +19,8 @@ describe('spesifikasi', () => {
   it('pallet box default 144 box, tinggi 222', () => {
     expect(boxPalletSpec(DEFAULT_INPUT.box)).toMatchObject({ capacity: 144, fullHeight: 222 })
   })
-  it('pallet pipa 160 5x5 tinggi 100, lebar 110', () => {
-    expect(pipePalletSpec(DEFAULT_INPUT.pipe)).toMatchObject({ capacity: 25, fullHeight: 100, width: 110 })
+  it('pallet pipa 160 5x5 tinggi 100, lebar 110 (preset manual)', () => {
+    expect(pipePalletSpec({ ...DEFAULT_INPUT.pipe, preset: '5x5' })).toMatchObject({ capacity: 25, fullHeight: 100, width: 110 })
   })
 })
 
@@ -32,14 +32,14 @@ describe('packing', () => {
     expect(r.units.filter((u) => u.kind === 'boxPallet').every((u) => u.x === 400)).toBe(true)
   })
   it('40ft muat 3 baris x 2 kolom x 2 tingkat pallet pipa', () => {
-    const r = packContainer(make('40ft', { qty: 0 }, { qty: 325 }))
+    const r = packContainer(make('40gp', { qty: 0 }, { qty: 390 }))
     expect(r.stats.pipePallets).toBe(12)
     expect(r.unplaced.pipePallets).toBe(1)
   })
-  it('curah box maksimal 10 tingkat', () => {
-    const r = packContainer(make('20ft', { qty: 100000, mode: 'loose' }, { qty: 0 }))
+  it('box curah tidak melebihi tinggi pintu', () => {
+    const r = packContainer(make('20gp', { qty: 100000, mode: 'loose' }, { qty: 0 }))
     expect(r.fits).toBe(false)
-    expect(Math.max(...r.units.map((u) => u.y + u.ny * u.ih))).toBeLessThanOrEqual(239)
+    expect(Math.max(...r.units.map((u) => u.y + u.ny * u.ih))).toBeLessThanOrEqual(228)
     expect(r.stats.looseBoxes + r.unplaced.boxes).toBe(100000)
   })
   it('tidak ada tabrakan dan tidak keluar kontainer di berbagai kombinasi', () => {
@@ -47,8 +47,9 @@ describe('packing', () => {
       for (const bm of ['pallet', 'loose'])
         for (const pm of ['pallet', 'loose'])
           for (const bs of [true, false])
+            for (const topLoad of [true, false])
             for (const [bq, pq, type] of [[500, 60, '160'], [3000, 500, '110'], [37, 7, 'custom']]) {
-              const r = packContainer(make(c, { qty: bq, mode: bm, stackable: bs }, { qty: pq, mode: pm, type }))
+              const r = packContainer({ ...make(c, { qty: bq, mode: bm, stackable: bs }, { qty: pq, mode: pm, type }), topLoad })
               const all = r.units.flatMap(boxesOf)
               const placedB = r.units.filter((u) => u.kind.toLowerCase().includes('box')).reduce((s, u) => s + u.count, 0)
               const placedP = r.units.filter((u) => u.kind.toLowerCase().includes('pipe')).reduce((s, u) => s + u.count, 0)
@@ -64,11 +65,31 @@ describe('packing', () => {
   })
 })
 
-describe('lebar kontainer 240 cm', () => {
-  it.each([['20ft', 210], ['40ft', 630]])('pipa 160 curah di %s: 15 per tingkat, %i batang', (c, total) => {
-    const r = packContainer(make(c, { qty: 0 }, { qty: total, mode: 'loose' }))
-    expect(r.fits).toBe(true)
-    expect(r.units[0]).toMatchObject({ nz: 15, ny: 14, z: 0 })
-    expect(r.units.reduce((s, u) => s + u.count, 0)).toBe(total)
+describe('pipa curah sarang lebah', () => {
+  it.each([['20gp', 232], ['40gp', 696]])('%s memuat maksimal %i batang 160', (c, total) => {
+    const input = make(c, { qty: 0 }, { qty: total + 1, mode: 'loose' })
+    expect(maxCapacity(input).loosePipes).toBe(total)
+    const r = packContainer(input)
+    expect(r.unplaced.pipes).toBe(1)
+    expect(r.units[0].rows[0].n).toBe(15)
+    expect(warnings(input, r).join(' ')).toContain('melebihi kapasitas curah')
+  })
+})
+
+describe('box di atas pipa curah', () => {
+  const input = { ...make('20gp', { qty: 1000, mode: 'loose' }, { qty: 100, mode: 'loose' }), topLoad: true }
+  const r = packContainer(input)
+  it('ada sekat, box di atas pipa, dan sisanya di belakang', () => {
+    const deck = r.units.find((u) => u.kind === 'dunnage')
+    expect(deck.y).toBeCloseTo(r.stats.pipeHeight)
+    expect(r.stats.boxesOnTop).toBeGreaterThan(0)
+    expect(r.stats.boxesOnFloor).toBeGreaterThan(0)
+    expect(r.stats.boxesOnTop + r.stats.boxesOnFloor + r.unplaced.boxes).toBe(1000)
+    for (const u of r.units.filter((x) => x.kind === 'looseBox'))
+      if (u.onTop) expect(u.y).toBeCloseTo(deck.y + deck.height)
+      else expect(u.x).toBeGreaterThanOrEqual(400)
+  })
+  it('tanpa centang, tidak ada box di atas pipa', () => {
+    expect(packContainer({ ...input, topLoad: false }).stats.boxesOnTop).toBe(0)
   })
 })

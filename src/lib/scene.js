@@ -1,8 +1,8 @@
 import { PIPE_WOOD } from './constants.js'
 
-const COLORS = {
-  box: '#3b82f6', foot: '#a16207', wood: '#b45309', pipe: '#9ca3af',
-  looseBox: '#22c55e', loosePipe: '#15803d',
+export const COLORS = {
+  boxPallet: '#3b82f6', foot: '#a16207', wood: '#b45309', pipe: '#9ca3af',
+  boxFloor: '#22c55e', boxTop: '#a855f7', loosePipe: '#475569', dunnage: '#facc15',
 }
 const GAP = 0.6 // celah visual antar item (cm)
 
@@ -26,7 +26,7 @@ function pipePallet(u) {
     const col = i % u.across, row = Math.floor(i / u.across)
     tubes.push(tube(u.x, u.y + bottom + row * u.d, z0 + col * u.d, u.length, u.d, COLORS.pipe))
   }
-  return { boxes, tubes }
+  return [{ boxes, tubes }]
 }
 
 function boxPallet(u) {
@@ -38,30 +38,36 @@ function boxPallet(u) {
   for (let i = 0; i < u.count; i++) {
     const layer = Math.floor(i / (nx * nz)), r = i % (nx * nz)
     boxes.push(cuboid(x0 + Math.floor(r / nz) * il, u.y + u.footHeight + layer * h, z0 + (r % nz) * iw,
-      il - GAP, h - GAP, iw - GAP, COLORS.box))
+      il - GAP, h - GAP, iw - GAP, COLORS.boxPallet))
   }
-  return { boxes, tubes: [] }
+  return [{ boxes, tubes: [] }]
 }
 
-/** Curah: satu langkah = satu irisan melintang, dari depan ke pintu. */
-function looseSteps(u) {
+/** Box curah: satu langkah = satu irisan melintang, dari depan ke pintu. */
+function looseBoxes(u) {
   const steps = []
+  const color = u.onTop ? COLORS.boxTop : COLORS.boxFloor
   let left = u.count
   for (let ix = 0; ix < u.nx && left > 0; ix++) {
-    const step = { boxes: [], tubes: [] }
+    const boxes = []
     for (let iy = 0; iy < u.ny && left > 0; iy++)
-      for (let iz = 0; iz < u.nz && left > 0; iz++, left--) {
-        const x = u.x + ix * u.il, y = u.y + iy * u.ih, z = u.z + iz * u.iw
-        if (u.kind === 'loosePipe') step.tubes.push(tube(x, y, z, u.il, u.d, COLORS.loosePipe))
-        else step.boxes.push(cuboid(x, y, z, u.il - GAP, u.ih - GAP, u.iw - GAP, COLORS.looseBox))
-      }
-    steps.push(step)
+      for (let iz = 0; iz < u.nz && left > 0; iz++, left--)
+        boxes.push(cuboid(u.x + ix * u.il, u.y + iy * u.ih, u.z + iz * u.iw, u.il - GAP, u.ih - GAP, u.iw - GAP, color))
+    steps.push({ boxes, tubes: [] })
   }
   return steps
 }
 
+/** Pipa curah: satu langkah = satu baris sarang lebah. */
+const loosePipes = (u) => u.rows.map((r) => ({
+  boxes: [],
+  tubes: Array.from({ length: r.n }, (_, i) =>
+    tube(u.x, r.y, u.z + r.offset + i * u.d, u.length, u.d, COLORS.loosePipe)),
+}))
+
+const dunnage = (u) => [{ boxes: [cuboid(u.x, u.y, u.z, u.length, u.height, u.width, COLORS.dunnage)], tubes: [] }]
+
+const BUILDERS = { pipePallet, boxPallet, looseBox: looseBoxes, loosePipe: loosePipes, dunnage }
+
 /** Ubah hasil packing menjadi urutan langkah muat berisi primitif 3D. */
-export function buildSteps(units) {
-  return units.flatMap((u) =>
-    u.kind === 'pipePallet' ? [pipePallet(u)] : u.kind === 'boxPallet' ? [boxPallet(u)] : looseSteps(u))
-}
+export const buildSteps = (units) => units.flatMap((u) => BUILDERS[u.kind](u))

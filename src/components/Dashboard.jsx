@@ -9,13 +9,13 @@ const Stat = ({ label, value, note }) => (
 export default function Dashboard({ result, alerts }) {
   const { stats, unplaced, fits, container, units } = result
   const parts = [
-    stats.pipePallets && `${stats.pipePallets} Pallet Pipa`,
+    stats.pipePallets && `${stats.pipePallets} Bundle Pipa`,
     stats.boxPallets && `${stats.boxPallets} Pallet Box`,
     stats.loosePipes && `${stats.loosePipes} pipa curah`,
     stats.looseBoxes && `${stats.looseBoxes} box curah`,
   ].filter(Boolean)
   const over = [
-    unplaced.pipes && `${unplaced.pipes} batang pipa${unplaced.pipePallets ? ` (${unplaced.pipePallets} pallet)` : ''}`,
+    unplaced.pipes && `${unplaced.pipes} batang pipa${unplaced.pipePallets ? ` (${unplaced.pipePallets} bundle)` : ''}`,
     unplaced.boxes && `${unplaced.boxes} box${unplaced.boxPallets ? ` (${unplaced.boxPallets} pallet)` : ''}`,
   ].filter(Boolean)
 
@@ -45,8 +45,18 @@ export default function Dashboard({ result, alerts }) {
       <div className="rounded-lg border border-slate-200 bg-white p-3 text-sm shadow-sm">
         <span className="font-semibold">Rincian muatan: </span>{parts.join(' + ') || '-'}
       </div>
+      {units.some((u) => u.kind === 'loosePipe') && (
+        <div className="grid gap-3 sm:grid-cols-4">
+          <Stat label="Box di atas pipa" value={stats.boxesOnTop} />
+          <Stat label="Box di ruang belakang/lantai" value={stats.boxesOnFloor} />
+          <Stat label="Tinggi tumpukan pipa" value={`${stats.pipeHeight.toFixed(1)} cm`}
+            note={`headroom ${(result.limit - stats.pipeHeight).toFixed(1)} cm`} />
+          <Stat label="Sisa ruang kontainer" value={`${stats.freeCbm.toFixed(2)} CBM`}
+            note={`sisa panjang ${Math.round(stats.freeLength)} cm`} />
+        </div>
+      )}
       {alerts.map((a) => (
-        <div key={a} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">⚠ {a}</div>
+        <div key={a} role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-800">⚠ {a}</div>
       ))}
     </div>
   )
