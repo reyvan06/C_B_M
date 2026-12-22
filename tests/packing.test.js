@@ -63,3 +63,12 @@ describe('packing', () => {
             }
   })
 })
+
+describe('lebar kontainer 240 cm', () => {
+  it.each([['20ft', 210], ['40ft', 630]])('pipa 160 curah di %s: 15 per tingkat, %i batang', (c, total) => {
+    const r = packContainer(make(c, { qty: 0 }, { qty: total, mode: 'loose' }))
+    expect(r.fits).toBe(true)
+    expect(r.units[0]).toMatchObject({ nz: 15, ny: 14, z: 0 })
+    expect(r.units.reduce((s, u) => s + u.count, 0)).toBe(total)
+  })
+})

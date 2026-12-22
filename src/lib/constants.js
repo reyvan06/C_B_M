@@ -1,8 +1,8 @@
 // Semua ukuran dalam cm
 export const CONTAINERS = {
-  '20ft': { label: "20 ft Standard", length: 590, width: 235, height: 239 },
-  '40ft': { label: "40 ft Standard", length: 1203, width: 235, height: 239 },
-  '40hc': { label: "40 ft High Cube", length: 1203, width: 235, height: 269 },
+  '20ft': { label: "20 ft Standard", length: 590, width: 240, height: 239 },
+  '40ft': { label: "40 ft Standard", length: 1203, width: 240, height: 239 },
+  '40hc': { label: "40 ft High Cube", length: 1203, width: 240, height: 269 },
 }
 
 export const MAX_BOX_PER_PALLET = 144

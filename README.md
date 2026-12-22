@@ -34,3 +34,9 @@ tests/packing.test.js   tes rumus, contoh kasus, dan tabrakan antar muatan
 Algoritmanya heuristik, jadi belum tentu susunan paling optimal. Berat muatan (payload) dan titik berat
 tidak dihitung. Tinggi bukaan pintu aktual umumnya lebih rendah dari tinggi dalam (±228 cm pada kontainer
 standar); isi "Batas tinggi muat" sesuai kontainer yang dipakai.
+
+## Lebar kontainer
+
+Lebar diset 240 cm sesuai kebutuhan lapangan, sehingga pipa Ø 16 cm muat 15 batang per tingkat tanpa sisa.
+Lebar dalam kontainer standar umumnya sekitar 235 cm: ukur kontainer dan diameter pipa aktual sebelum stuffing.
+Ubah nilai `width` di `src/lib/constants.js` bila perlu.
